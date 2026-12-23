@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SmartAlert Agent - 智能告警分析与消息路由平台</title>
+  <style>
+    :root { --bg:#0f172a; --card:#1e293b; --border:#334155; --text:#e2e8f0; --muted:#94a3b8; --blue:#38bdf8; --green:#4ade80; --amber:#fbbf24; --red:#f87171; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+    header { padding:16px 24px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; }
+    header h1 { margin:0; font-size:18px; color:var(--blue); }
+    header span { font-size:12px; color:var(--muted); }
+    .grid { display:grid; grid-template-columns: 1.2fr 1fr; gap:18px; padding:20px 24px; max-width:1400px; margin:0 auto; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:16px; margin-bottom:16px; }
+    h2 { margin:0 0 12px; font-size:15px; color:#f8fafc; display:flex; justify-content:space-between; align-items:center; }
+    textarea, input { width:100%; background:#0b1220; color:var(--text); border:1px solid var(--border); border-radius:8px; padding:10px; font-size:13px; }
+    .presets { display:flex; flex-wrap:wrap; gap:8px; margin:10px 0; }
+    button { background:#2563eb; color:#fff; border:none; border-radius:8px; padding:8px 14px; font-size:13px; cursor:pointer; }
+    button:hover { opacity:.9; }
+    button:disabled { opacity:.5; cursor:not-allowed; }
+    .btn-ghost { background:#334155; font-size:12px; padding:6px 10px; }
+    .btn-ok { background:#16a34a; }
+    .btn-no { background:#dc2626; }
+    .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:12px; font-weight:600; margin-right:6px; }
+    .P0 { background:#7f1d1d; color:#fecaca; }
+    .P1 { background:#78350f; color:#fde68a; }
+    .P2 { background:#1e3a8a; color:#bfdbfe; }
+    .P3 { background:#14532d; color:#bbf7d0; }
+    .status-PENDING_APPROVAL { background:#78350f; color:#fbbf24; }
+    .status-AUTO_DISPATCHED, .status-APPROVED_AND_DISPATCHED { background:#14532d; color:#4ade80; }
+    .status-REJECTED { background:#450a0a; color:#f87171; }
+    .box { background:#0b1220; border:1px solid var(--border); border-radius:8px; padding:10px; margin-top:10px; font-size:13px; line-height:1.6; }
+    .muted { color:var(--muted); font-size:12px; }
+    .chat-box { height:260px; overflow-y:auto; background:#0b1220; border:1px solid var(--border); border-radius:8px; padding:12px; font-size:13px; line-height:1.6; white-space:pre-wrap; }
+    .row { display:flex; gap:8px; margin-top:10px; }
+    table { width:100%; border-collapse:collapse; font-size:12px; margin-top:8px; }
+    th, td { border-bottom:1px solid var(--border); padding:6px; text-align:left; }
+  </style>
+</head>
+<body>
+<header>
+  <h1>SmartAlert Agent 控制台</h1>
+  <span>Spring Boot 3 + Spring AI | RAG + @Tool + Structured Output + HITL + ChatMemory + Eval</span>
+</header>
+
+<div class="grid">
+  <!-- 左侧：告警接入 + Agent 分析 + HITL 人工审批 -->
+  <div>
+    <div class="card">
+      <h2>1. 告警接入与 Agent 智能路由</h2>
+      <textarea id="alertInput" rows="3" placeholder="输入原始告警文本...">发票中心服务内存不20%，警告</textarea>
+      <div class="presets">
+        <button class="btn-ghost" onclick="setAlert('发票中心服务内存不20%，警告')">发票内存不足(P1)</button>
+        <button class="btn-ghost" onclick="setAlert('后管服务页面查得特别慢，用户反馈一直在转圈，帮我查查怎么回事')">后管模糊慢查(P0+双工具)</button>
+        <button class="btn-ghost" onclick="setAlert('有业务方反馈订单通知发不出去，帮我查下消息中台 RocketMQ 是不是卡住了')">MQ订单堆积(P0)</button>
+        <button class="btn-ghost" onclick="setAlert('凌晨3点TikTok广告昨日曝光数据同步延迟10分钟，已自动补拉成功，数据一致')">TikTok已恢复(P3自动发)</button>
+      </div>
+      <button id="routeBtn" onclick="submitAlert()">提交 Agent 分析与路由</button>
+      <div id="routeResult"></div>
+    </div>
+
+    <div class="card">
+      <h2>2. 告警工单与人工审批（Human-in-the-loop）<button class="btn-ghost" onclick="loadTickets()">刷新</button></h2>
+      <div id="ticketList" class="muted">暂无工单，提交一条告警试试。</div>
+    </div>
+  </div>
+
+  <!-- 右侧：SSE 多轮排障对话 + Eval 自动化评测 -->
+  <div>
+    <div class="card">
+      <h2>3. 多轮排障对话（SSE 流式 + ChatMemory 记忆）</h2>
+      <div id="chatBox" class="chat-box">系统就绪。你可以连续追问，例如：
+1) 发票中心现在内存多少？
+2) 那我能直接 kill -9 重启吗？（测试多轮记忆）</div>
+      <div class="row">
+        <input id="chatInput" placeholder="输入追问内容..." onkeydown="if(event.key==='Enter') sendStream()" />
+        <button onclick="sendStream()">流式发送</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>4. 自动化 Eval 评测报告（量化准确率）</h2>
+      <button id="evalBtn" onclick="runEval()">一键运行 4 条黄金评测集</button>
+      <div id="evalResult" class="muted" style="margin-top:10px;">点击运行后将自动测试 RAG + 工具调用 + 分级准确率（预计 8~10 秒）。</div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const sessionId = 'demo-' + Math.random().toString(36).slice(2, 8);
+
+  function setAlert(text) {
+    document.getElementById('alertInput').value = text;
+  }
+
+  async function submitAlert() {
+    const rawAlert = document.getElementById('alertInput').value.trim();
+    if (!rawAlert) return;
+    const btn = document.getElementById('routeBtn');
+    btn.disabled = true; btn.innerText = 'Agent 正在查手册 & 调工具...';
+    try {
+      const res = await fetch('/api/alert/route', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rawAlert })
+      });
+      const data = await res.json();
+      renderRouteResult(data);
+      loadTickets();
+    } catch (e) {
+      document.getElementById('routeResult').innerHTML = `<div class="box">请求失败: ${e}</div>`;
+    } finally {
+      btn.disabled = false; btn.innerText = '提交 Agent 分析与路由';
+    }
+  }
+
+  function renderRouteResult(d) {
+    const dec = d.decision;
+    const toolsHtml = (d.toolTraces || []).length
+      ? d.toolTraces.map(t => `<div>🔧 <b>${t.toolName}</b>(${t.arguments}) → ${t.result}</div>`).join('')
+      : '<div class="muted">本次未调用外部工具</div>';
+    const refsHtml = (d.references || []).length
+      ? d.references.map(r => `<div>📘 [${r.id}] ${r.sourceFile} - ${r.sectionTitle} (相关度 ${r.score})</div>`).join('')
+      : '<div class="muted">未命中企业 SOP，按通用规则判断</div>';
+    const dispatchHtml = (d.dispatchRecords || []).length
+      ? d.dispatchRecords.map(r => `<div>📨 [${r.channel}] ${r.detail}</div>`).join('')
+      : '<div class="muted">高风险工单已挂起，等待下方人工审批后发送</div>';
+
+    document.getElementById('routeResult').innerHTML = `
+      <div class="box">
+        <div>
+          <span class="badge ${dec.severity}">${dec.severity}</span>
+          <span class="badge status-${d.workflowStatus}">${d.workflowStatus}</span>
+          <b>工单 ${d.ticketId}</b> | 服务：${dec.serviceName}
+        </div>
+        <div style="margin-top:6px;"><b>摘要：</b>${dec.summary}</div>
+        <div><b>建议渠道：</b>${(dec.channels || []).join(', ')} | <b>需人工介入：</b>${dec.needHumanApproval}</div>
+        <div><b>判断依据：</b>${dec.reason}</div>
+        <div><b>处置动作：</b>${dec.suggestedAction}</div>
+        <div class="muted" style="margin-top:6px;">耗时 ${d.latencyMs}ms | Tokens: in=${d.promptTokens}, out=${d.completionTokens}, total=${d.totalTokens}</div>
+      </div>
+      <div class="box"><b>RAG 命中排障手册：</b>${refsHtml}</div>
+      <div class="box"><b>Agent 自主调用工具轨迹：</b>${toolsHtml}</div>
+      <div class="box"><b>多渠道策略发送回执：</b>${dispatchHtml}</div>
+    `;
+  }
+
+  async function loadTickets() {
+    const res = await fetch('/api/alert/tickets');
+    const list = await res.json();
+    if (!list.length) {
+      document.getElementById('ticketList').innerHTML = '<div class="muted">暂无工单</div>';
+      return;
+    }
+    document.getElementById('ticketList').innerHTML = list.map(t => `
+      <div class="box">
+        <div>
+          <span class="badge ${t.decision.severity}">${t.decision.severity}</span>
+          <span class="badge status-${t.status}">${t.status}</span>
+          <b>${t.ticketId}</b> - ${t.decision.summary}
+        </div>
+        <div class="muted">渠道: ${(t.decision.channels||[]).join(', ')} ${t.approver ? '| 审批人: ' + t.approver : ''}</div>
+        ${t.status === 'PENDING_APPROVAL' ? `
+          <div class="row">
+            <button class="btn-ok" onclick="decide('${t.ticketId}','approve')">审批通过并发送</button>
+            <button class="btn-no" onclick="decide('${t.ticketId}','reject')">驳回(误报)</button>
+          </div>` : ''}
+      </div>
+    `).join('');
+  }
+
+  async function decide(ticketId, action) {
+    await fetch(`/api/alert/tickets/${ticketId}/${action}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ approver: 'oncall-admin', comment: action === 'approve' ? '页面一键审批通过' : '页面一键驳回' })
+    });
+    loadTickets();
+  }
+
+  function sendStream() {
+    const input = document.getElementById('chatInput');
+    const q = input.value.trim();
+    if (!q) return;
+    input.value = '';
+    const box = document.getElementById('chatBox');
+    box.textContent += `\n\n👤 你：${q}\n🤖 Agent：`;
+    box.scrollTop = box.scrollHeight;
+
+    const es = new EventSource(`/api/alert/stream?sessionId=${encodeURIComponent(sessionId)}&q=${encodeURIComponent(q)}`);
+    es.onmessage = (e) => {
+      box.textContent += e.data;
+      box.scrollTop = box.scrollHeight;
+    };
+    es.onerror = () => es.close();
+  }
+
+  async function runEval() {
+    const btn = document.getElementById('evalBtn');
+    btn.disabled = true; btn.innerText = '正在批量评测 4 条用例...';
+    try {
+      const res = await fetch('/api/eval/run', { method: 'POST' });
+      const r = await res.json();
+      document.getElementById('evalResult').innerHTML = `
+        <div class="box">
+          <b>汇总指标：</b> 分级准确率 <b>${r.severityAccuracy}%</b> | 人工审批准确率 <b>${r.hitlAccuracy}%</b> | 工具调用命中率 <b>${r.toolAccuracy}%</b><br/>
+          <span class="muted">平均耗时 ${r.avgLatencyMs}ms | 总消耗 ${r.totalTokensUsed} tokens</span>
+          <table>
+            <tr><th>用例</th><th>预期/实际分级</th><th>HITL</th><th>调用工具</th><th>耗时</th></tr>
+            ${r.details.map(c => `
+              <tr>
+                <td>${c.caseName}</td>
+                <td>${c.expectedSeverity} / ${c.actualSeverity} ${c.severityPass ? '✅' : '❌'}</td>
+                <td>${c.hitlPass ? '✅' : '❌'}</td>
+                <td>${(c.actualTools||[]).join(',') || '-'} ${c.toolPass ? '✅' : '❌'}</td>
+                <td>${c.latencyMs}ms</td>
+              </tr>`).join('')}
+          </table>
+        </div>`;
+    } finally {
+      btn.disabled = false; btn.innerText = '一键运行 4 条黄金评测集';
+    }
+  }
+
+  loadTickets();
+</script>
+</body>
+</html>
